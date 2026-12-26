@@ -22,6 +22,14 @@ Three disciplines, two decades of practice.
 
 I build tools I would want to use myself.
 
+## Trading indicators: AlblanzTrading
+
+I publish trading indicators for MetaTrader 5 and TradingView under the AlblanzTrading name: volume profile, footprint and delta, anchored VWAP, market structure, supply and demand, harmonic patterns, sessions and risk tools.
+
+- Website: https://alblanztrading.pages.dev/
+- Free open-source TradingView scripts and the full MT5 list: [trading-indicators](trading-indicators/)
+- MQL5 Market: https://www.mql5.com/en/users/alb900/seller
+
 ## Featured project: AstroTrader Pro
 
 **Classical financial astrology with professional astronomical calculation.**

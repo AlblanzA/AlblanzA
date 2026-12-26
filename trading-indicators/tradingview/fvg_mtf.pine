@@ -1,0 +1,136 @@
+//@version=6
+indicator("Fair Value Gaps MTF [alblanz]", "FVG MTF [alblanz]", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=200)
+
+// ---------- inputs
+grpD    = "Detection"
+minAtr  = input.float(0.25, "Minimum gap size (x ATR 14)", minval=0, step=0.05, group=grpD)
+mitMode = input.string("Touch", "A gap is filled when price", options=["Touch", "Reaches middle", "Closes through"], group=grpD)
+keepF   = input.bool(false, "Keep filled gaps on the chart", group=grpD)
+maxOpen = input.int(30, "Maximum open gaps on the chart", minval=2, maxval=200, group=grpD)
+
+grpH = "Higher timeframe"
+useH = input.bool(true, "Also show gaps from a higher timeframe", group=grpH)
+htf  = input.timeframe("60", "Higher timeframe", group=grpH)
+
+grpS   = "Style"
+cBull  = input.color(color.new(#26a69a, 80), "Bullish gap", group=grpS)
+cBear  = input.color(color.new(#ef5350, 80), "Bearish gap", group=grpS)
+cBullH = input.color(color.new(#2962ff, 82), "Higher TF bullish", group=grpS)
+cBearH = input.color(color.new(#ff9800, 82), "Higher TF bearish", group=grpS)
+cFill  = input.color(color.new(#787b86, 90), "Filled gap", group=grpS)
+showMd = input.bool(true, "Show middle line", group=grpS)
+showT  = input.bool(true, "Show table", group=grpS)
+tPos   = input.string("top right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+szIn   = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "bottom right" ? position.bottom_right : position.top_right
+
+// ---------- storage
+type Gap
+    box   bx
+    line  md
+    label lb
+    float top
+    float bot
+    bool  bull
+
+var array<Gap> gaps = array.new<Gap>()
+
+tfText(string tf) =>
+    s = timeframe.in_seconds(tf)
+    s >= 86400 ? tf : s >= 3600 ? str.tostring(math.round(s / 3600)) + "H" : str.tostring(math.round(s / 60)) + "m"
+
+isFilled(Gap g) =>
+    mid = (g.top + g.bot) / 2
+    g.bull ? (mitMode == "Touch" ? low <= g.top : mitMode == "Reaches middle" ? low <= mid : close < g.bot) : (mitMode == "Touch" ? high >= g.bot : mitMode == "Reaches middle" ? high >= mid : close > g.top)
+
+dropGap(Gap g) =>
+    box.delete(g.bx)
+    line.delete(g.md)
+    label.delete(g.lb)
+
+addGap(int t1, float top, float bot, bool bull, color c, string txt) =>
+    box b = box.new(t1, top, time, bot, xloc=xloc.bar_time, border_color=color.new(c, 50), bgcolor=c)
+    line m = showMd ? line.new(t1, (top + bot) / 2, time, (top + bot) / 2, xloc=xloc.bar_time, color=color.new(c, 30), style=line.style_dotted) : na
+    label l = na
+    if txt != ""
+        l := label.new(time, top, txt, xloc=xloc.bar_time, color=color.new(c, 100), textcolor=color.new(c, 0), style=label.style_label_upper_left, size=sz)
+    array.push(gaps, Gap.new(b, m, l, top, bot, bull))
+    if array.size(gaps) > maxOpen
+        dropGap(array.shift(gaps))
+
+// ---------- update open gaps (before new ones are added)
+atr = ta.atr(14)
+filledBull = false
+filledBear = false
+n = array.size(gaps)
+if n > 0
+    for i = n - 1 to 0
+        g = array.get(gaps, i)
+        if isFilled(g)
+            if g.bull
+                filledBull := true
+            else
+                filledBear := true
+            if keepF
+                box.set_right(g.bx, time)
+                box.set_bgcolor(g.bx, cFill)
+                box.set_border_color(g.bx, cFill)
+                line.delete(g.md)
+            else
+                dropGap(g)
+            array.remove(gaps, i)
+        else
+            box.set_right(g.bx, time)
+            if not na(g.md)
+                line.set_x2(g.md, time)
+
+// ---------- chart timeframe gaps (closed bars only)
+bullGap = barstate.isconfirmed and low > high[2] and low - high[2] >= atr * minAtr
+bearGap = barstate.isconfirmed and high < low[2] and low[2] - high >= atr * minAtr
+if bullGap
+    addGap(time[1], low, high[2], true, cBull, "")
+if bearGap
+    addGap(time[1], low[2], high, false, cBear, "")
+
+// ---------- higher timeframe gaps (completed bars only, no repainting)
+htfOk = useH and timeframe.in_seconds(htf) > timeframe.in_seconds(timeframe.period)
+[hBull, hBear, hBT, hBB, hST, hSB, hT, hAtr] = request.security(syminfo.tickerid, htf, [low[1] > high[3], high[1] < low[3], low[1], high[3], low[3], high[1], time[2], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+hNew = ta.change(hT) != 0
+if htfOk and hNew and hBull and hBT - hBB >= hAtr * minAtr
+    addGap(hT, hBT, hBB, true, cBullH, tfText(htf))
+if htfOk and hNew and hBear and hST - hSB >= hAtr * minAtr
+    addGap(hT, hST, hSB, false, cBearH, tfText(htf))
+
+// ---------- table
+var table tb = table.new(pos, 2, 4, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
+if barstate.islast and showT
+    nb = 0
+    ns = 0
+    float up = na
+    float dn = na
+    for g in gaps
+        if g.bull
+            nb += 1
+        else
+            ns += 1
+        if g.bot > close
+            up := na(up) ? g.bot : math.min(up, g.bot)
+        if g.top < close
+            dn := na(dn) ? g.top : math.max(dn, g.top)
+    table.cell(tb, 0, 0, "Open bullish gaps", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 0, str.tostring(nb), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 1, "Open bearish gaps", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 1, str.tostring(ns), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 2, "Nearest gap above", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 2, na(up) ? "-" : str.tostring(up, format.mintick), text_color=color.white, text_size=sz)
+    table.cell(tb, 0, 3, "Nearest gap below", text_color=color.silver, text_size=sz)
+    table.cell(tb, 1, 3, na(dn) ? "-" : str.tostring(dn, format.mintick), text_color=color.white, text_size=sz)
+
+// ---------- alerts
+alertcondition(bullGap, "New bullish gap", "A new bullish fair value gap formed")
+alertcondition(bearGap, "New bearish gap", "A new bearish fair value gap formed")
+alertcondition(filledBull, "Bullish gap filled", "Price filled a bullish fair value gap")
+alertcondition(filledBear, "Bearish gap filled", "Price filled a bearish fair value gap")
+plot(atr, "ATR 14", display=display.data_window)

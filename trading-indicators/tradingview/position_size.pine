@@ -1,0 +1,123 @@
+//@version=6
+indicator("Position Size Risk Calculator [alblanz]", "Position Size [alblanz]", overlay=true, max_lines_count=20, max_labels_count=20, max_boxes_count=10)
+
+// ---------- inputs
+grpA     = "Account"
+acct     = input.float(10000, "Account balance", minval=0, group=grpA)
+accCcy   = input.string("USD", "Account currency", options=["USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD"], group=grpA)
+riskMode = input.string("Percent of balance", "Risk per trade", options=["Percent of balance", "Fixed amount"], group=grpA)
+riskPct  = input.float(1.0, "Risk (% of balance)", minval=0.01, step=0.1, group=grpA)
+riskAmt  = input.float(100, "Risk (fixed amount)", minval=0, group=grpA)
+
+grpT      = "Trade"
+side      = input.string("Long", "Direction", options=["Long", "Short"], group=grpT)
+entryMode = input.string("Last price", "Entry", options=["Last price", "Fixed price"], group=grpT)
+entryPx   = input.price(0, "Entry price (when fixed)", group=grpT)
+stopMode  = input.string("ATR multiple", "Stop loss", options=["ATR multiple", "Fixed price", "Ticks"], group=grpT)
+atrLen    = input.int(14, "ATR length", minval=1, group=grpT)
+atrMult   = input.float(1.5, "ATR multiple", minval=0.1, step=0.1, group=grpT)
+stopPx    = input.price(0, "Stop price (when fixed)", group=grpT)
+stopTicks = input.int(200, "Stop distance (ticks)", minval=1, group=grpT)
+tgtR      = input.float(2.0, "Target 1 (R multiple)", minval=0.1, step=0.5, group=grpT)
+tgt2R     = input.float(0, "Target 2 (R multiple, 0 = off)", minval=0, step=0.5, group=grpT)
+lotUnits  = input.float(0, "Units per lot (0 = automatic)", minval=0, group=grpT)
+
+grpS   = "Style"
+cEntry = input.color(#90a4ae, "Entry", group=grpS)
+cStop  = input.color(#ef5350, "Stop loss", group=grpS)
+cTgt   = input.color(#26a69a, "Targets", group=grpS)
+zones  = input.bool(true, "Shade risk and reward zones", group=grpS)
+ext    = input.int(20, "Line length (bars)", minval=5, maxval=200, group=grpS)
+showT  = input.bool(true, "Show table", group=grpS)
+tPos   = input.string("bottom right", "Table position", options=["top left", "top right", "bottom left", "bottom right"], group=grpS)
+szIn   = input.string("small", "Text size", options=["tiny", "small", "normal", "large", "huge"], group=grpS)
+
+sz  = szIn == "tiny" ? size.tiny : szIn == "normal" ? size.normal : szIn == "large" ? size.large : szIn == "huge" ? size.huge : size.small
+pos = tPos == "top left" ? position.top_left : tPos == "bottom left" ? position.bottom_left : tPos == "top right" ? position.top_right : position.bottom_right
+
+// ---------- calculation
+isLong = side == "Long"
+atr    = ta.atr(atrLen)
+rateRq = request.currency_rate(syminfo.currency, accCcy, ignore_invalid_currency=true)
+rate   = syminfo.currency == accCcy ? 1.0 : rateRq
+
+entry = entryMode == "Last price" ? close : entryPx
+float stop = na
+if stopMode == "Fixed price"
+    stop := stopPx
+else if stopMode == "Ticks"
+    stop := isLong ? entry - stopTicks * syminfo.mintick : entry + stopTicks * syminfo.mintick
+else
+    stop := isLong ? entry - atr * atrMult : entry + atr * atrMult
+
+dist     = isLong ? entry - stop : stop - entry
+valid    = entry > 0 and dist > 0 and not na(rate)
+riskMny  = riskMode == "Percent of balance" ? acct * riskPct / 100 : riskAmt
+perUnit  = dist * syminfo.pointvalue * rate
+units    = valid ? riskMny / perUnit : na
+isGold   = str.contains(syminfo.ticker, "XAU") or str.contains(syminfo.ticker, "GOLD")
+isSilv   = str.contains(syminfo.ticker, "XAG") or str.contains(syminfo.ticker, "SILVER")
+lotU     = lotUnits > 0 ? lotUnits : syminfo.type == "forex" ? 100000.0 : isGold ? 100.0 : isSilv ? 5000.0 : 1.0
+lots     = units / lotU
+tgt1     = isLong ? entry + dist * tgtR : entry - dist * tgtR
+tgt2     = tgt2R > 0 ? (isLong ? entry + dist * tgt2R : entry - dist * tgt2R) : na
+ticks    = dist / syminfo.mintick
+
+money(float v) =>
+    str.tostring(v, "#,##0.00") + " " + accCcy
+
+// ---------- drawing (last bar only)
+var array<line>  L = array.new<line>()
+var array<label> B = array.new<label>()
+var array<box>   X = array.new<box>()
+
+level(float y, color c, string txt) =>
+    array.push(L, line.new(bar_index - ext, y, bar_index + ext, y, color=c, width=2))
+    array.push(B, label.new(bar_index - ext, y, txt, color=color.new(c, 100), textcolor=c, style=label.style_label_lower_left, size=sz))
+
+if barstate.islast
+    for l in L
+        line.delete(l)
+    for b in B
+        label.delete(b)
+    for x in X
+        box.delete(x)
+    array.clear(L)
+    array.clear(B)
+    array.clear(X)
+    if valid
+        if zones
+            array.push(X, box.new(bar_index, math.max(entry, stop), bar_index + ext, math.min(entry, stop), border_color=color.new(cStop, 100), bgcolor=color.new(cStop, 85)))
+            array.push(X, box.new(bar_index, math.max(entry, tgt1), bar_index + ext, math.min(entry, tgt1), border_color=color.new(cTgt, 100), bgcolor=color.new(cTgt, 85)))
+        level(entry, cEntry, "Entry " + str.tostring(entry, format.mintick))
+        level(stop, cStop, "Stop " + str.tostring(stop, format.mintick) + "  -" + money(riskMny))
+        level(tgt1, cTgt, "Target " + str.tostring(tgtR) + "R " + str.tostring(tgt1, format.mintick) + "  +" + money(riskMny * tgtR))
+        if not na(tgt2)
+            level(tgt2, cTgt, "Target " + str.tostring(tgt2R) + "R " + str.tostring(tgt2, format.mintick) + "  +" + money(riskMny * tgt2R))
+
+// ---------- table
+var table tb = table.new(pos, 2, 11, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
+row(int r, string k, string v, color c) =>
+    table.cell(tb, 0, r, k, text_color=color.silver, text_size=sz, text_halign=text.align_left)
+    table.cell(tb, 1, r, v, text_color=c, text_size=sz, text_halign=text.align_right)
+
+if barstate.islast and showT
+    table.clear(tb, 0, 0, 1, 10)
+    row(0, "Direction", side, isLong ? cTgt : cStop)
+    row(1, "Balance", money(acct), color.white)
+    row(2, "Risk", riskMode == "Percent of balance" ? str.tostring(riskPct) + " %" : "fixed", color.white)
+    row(3, "Risk amount", money(riskMny), cStop)
+    if valid
+        row(4, "Entry", str.tostring(entry, format.mintick), color.white)
+        row(5, "Stop loss", str.tostring(stop, format.mintick), cStop)
+        row(6, "Stop distance", str.tostring(dist, format.mintick) + " (" + str.tostring(ticks, "#") + " ticks)", color.white)
+        row(7, "Position size", str.tostring(units, "#,##0.####") + " units", color.white)
+        row(8, "Lots", str.tostring(lots, "#,##0.00") + (lotU != 1 ? " (" + str.tostring(lotU, "#,###") + " units)" : ""), color.white)
+        row(9, "Target 1", str.tostring(tgt1, format.mintick) + "  (" + str.tostring(tgtR) + "R)", cTgt)
+        row(10, "Reward at target 1", money(riskMny * tgtR), cTgt)
+    else
+        row(4, "Check the stop", isLong ? "Stop must be below entry" : "Stop must be above entry", cStop)
+
+plot(valid ? units : na, "Position size (units)", display=display.data_window)
+plot(valid ? lots : na, "Lots", display=display.data_window)
+plot(valid ? stop : na, "Stop loss", display=display.data_window)
